@@ -2,9 +2,6 @@ package uploads
 
 import (
 	"context"
-	"crypto/md5"
-	"crypto/sha256"
-	"encoding/hex"
 
 	"www.velocidex.com/golang/velociraptor/accessors"
 	actions_proto "www.velocidex.com/golang/velociraptor/actions/proto"
@@ -26,9 +23,6 @@ func UploadSparse(
 	result := &uploads.UploadResponse{
 		Path: ospath.String(),
 	}
-
-	md5_sum := md5.New()
-	sha_sum := sha256.New()
 
 	// Does the index contain any sparse runs?
 	is_sparse := false
@@ -69,7 +63,12 @@ func UploadSparse(
 	// send them. This is managed by the BufferedWriter object which
 	// wraps the uploader.
 	buffer := NewBufferWriter(uploader)
-	defer buffer.Close()
+	buffer_closed := false
+	defer func() {
+		if !buffer_closed {
+			_ = buffer.Close()
+		}
+	}()
 
 	for _, rng := range ranges {
 		if rng.IsSparse {
@@ -105,12 +104,22 @@ func UploadSparse(
 		uploader.SetIndex(index)
 	}
 
+	// The final buffer is only handed to the uploader on Close, so the
+	// hashes are only complete after it.
+	buffer_closed = true
+	err := buffer.Close()
+	if err != nil {
+		return nil, err
+	}
+
 	result.Size = uint64(real_size)
 
 	// The actual amount of bytes uploaded
 	result.StoredSize = buffer.total
-	result.Sha256 = hex.EncodeToString(sha_sum.Sum(nil))
-	result.Md5 = hex.EncodeToString(md5_sum.Sum(nil))
+
+	uploaded := uploader.GetVQLResponse()
+	result.Sha256 = uploaded.Sha256
+	result.Md5 = uploaded.Md5
 
 	return result, nil
 }
