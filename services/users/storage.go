@@ -103,7 +103,8 @@ func (self *UserStorageManager) GetUserWithHashes(ctx context.Context, username 
 		}
 	}
 
-	self.lru.Set(username, result)
+	cache.user_record = proto.Clone(result).(*api_proto.VelociraptorUser)
+	self.lru.Set(username, cache)
 
 	return result, err
 }
@@ -133,20 +134,25 @@ func (self *UserStorageManager) SetUser(
 	if cache == nil {
 		cache = &_CachedUserObject{}
 	}
-	cache.user_record = proto.Clone(user_record).(*api_proto.VelociraptorUser)
-
 	serialized, err := protojson.Marshal(user_record)
 	if err != nil {
 		return err
 	}
 
-	return cvelo_services.SetElasticIndex(ctx,
+	err = cvelo_services.SetElasticIndex(ctx,
 		services.ROOT_ORG_ID,
 		"persisted", user_record.Name, &UserRecord{
 			Username: user_record.Name,
 			Record:   string(serialized),
 			DocType:  "users",
 		})
+	if err != nil {
+		return err
+	}
+
+	cache.user_record = proto.Clone(user_record).(*api_proto.VelociraptorUser)
+	self.lru.Set(user_record.Name, cache)
+	return nil
 }
 
 func (self *UserStorageManager) ListAllUsers(
